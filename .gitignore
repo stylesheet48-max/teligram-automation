@@ -1,0 +1,9 @@
+.tgcloud/
+node_modules/
+
+# Local secret files — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key

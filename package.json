@@ -1,0 +1,26 @@
+{
+  "name": "linkflow-bot",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "LinkFlow Bot — admin-only Telegram link processing and publishing platform on Telegram Serverless, with a React Mini App dashboard.",
+  "scripts": {
+    "build": "node node_modules/vite/bin/vite.js build --config dashboard/vite.config.js",
+    "dev": "node node_modules/vite/bin/vite.js --config dashboard/vite.config.js",
+    "test": "node node_modules/vitest/vitest.mjs run",
+    "test:watch": "node node_modules/vitest/vitest.mjs",
+    "audit": "npm audit --audit-level=high"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}
