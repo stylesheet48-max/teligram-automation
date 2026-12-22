@@ -7,7 +7,9 @@
   "description": "LinkFlow Bot — admin-only Telegram link processing and publishing platform on Telegram Serverless, with a React Mini App dashboard.",
   "scripts": {
     "build": "node node_modules/vite/bin/vite.js build --config dashboard/vite.config.js",
-    "dev": "node node_modules/vite/bin/vite.js --config dashboard/vite.config.js",
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "termux": "bash scripts/termux-start.sh",
     "test": "node node_modules/vitest/vitest.mjs run",
     "test:watch": "node node_modules/vitest/vitest.mjs",
     "audit": "npm audit --audit-level=high"
