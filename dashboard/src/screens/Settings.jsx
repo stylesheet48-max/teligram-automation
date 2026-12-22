@@ -3,7 +3,7 @@ import { callEndpoint } from '../lib/api.js';
 import { useAsync } from '../lib/hooks.js';
 import { useTheme } from '../lib/theme.jsx';
 import {
-  AlertIcon, CheckIcon, ListIcon, MoonIcon, PlugIcon, RefreshIcon,
+  AlertIcon, CheckIcon, ListIcon, MoonIcon, PauseIcon, PlayIcon, PlugIcon, RefreshIcon,
   SendIcon, ShieldIcon, SunIcon, UsersIcon,
 } from '../components/Icons.jsx';
 import {
@@ -42,22 +42,75 @@ export default function Settings({ viewer }) {
 
   const [notifyOnFailure, setNotifyOnFailure] = useState(true);
   const [allowHttpUrls, setAllowHttpUrls] = useState(false);
+  const [autoPublishEnabled, setAutoPublishEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
+
+  const [botTokenInput, setBotTokenInput] = useState('');
+  const [botBusy, setBotBusy] = useState(false);
+  const [botMessage, setBotMessage] = useState(null);
+  const [botError, setBotError] = useState(null);
 
   useEffect(() => {
     if (!data?.settings) return;
     setNotifyOnFailure(data.settings.notifyOnFailure !== false);
     setAllowHttpUrls(data.settings.allowHttpUrls === true);
+    setAutoPublishEnabled(data.settings.autoPublishEnabled === true);
   }, [data]);
 
   const serverSettings = data?.settings;
+  const botInfo = data?.bot || null;
+  const botApi = typeof window !== 'undefined' ? window.__LF_BOT_API__ : null;
   const dirty = Boolean(serverSettings) && (
     notifyOnFailure !== (serverSettings.notifyOnFailure !== false)
     || allowHttpUrls !== (serverSettings.allowHttpUrls === true)
+    || autoPublishEnabled !== (serverSettings.autoPublishEnabled === true)
   );
   const system = data?.system;
   const currentViewer = data?.viewer || viewer;
+
+  const runBotAction = async (label, fn) => {
+    if (!botApi) {
+      setBotError('Live bot controls are available when running the Termux / local server.');
+      return;
+    }
+    setBotError(null);
+    setBotMessage(null);
+    setBotBusy(true);
+    try {
+      const res = await fn(botApi);
+      if (res && res.ok === false) {
+        const msg = res.error || `${label} failed.`;
+        setBotError(msg);
+        toast.push(msg, 'error');
+      } else {
+        const msg = res?.bot?.username ? `${label} (@${res.bot.username})` : `${label} complete.`;
+        setBotMessage(msg);
+        toast.push(msg, 'success');
+      }
+      await reload();
+    } catch (err) {
+      const msg = err?.message || `${label} failed.`;
+      setBotError(msg);
+      toast.push(msg, 'error');
+    } finally {
+      setBotBusy(false);
+    }
+  };
+
+  const saveBotToken = async (ev) => {
+    ev.preventDefault();
+    const token = botTokenInput.trim();
+    if (!token) {
+      setBotError('Paste your Telegram Bot Token from @BotFather first.');
+      return;
+    }
+    await runBotAction('Bot token saved & polling started', async (api) => {
+      const res = await api.setToken(token);
+      if (res?.ok) setBotTokenInput('');
+      return res;
+    });
+  };
 
   const save = async (ev) => {
     ev.preventDefault();
@@ -67,6 +120,7 @@ export default function Settings({ viewer }) {
       const payload = {};
       if (notifyOnFailure !== (serverSettings.notifyOnFailure !== false)) payload.notifyOnFailure = notifyOnFailure;
       if (allowHttpUrls !== (serverSettings.allowHttpUrls === true)) payload.allowHttpUrls = allowHttpUrls;
+      if (autoPublishEnabled !== (serverSettings.autoPublishEnabled === true)) payload.autoPublishEnabled = autoPublishEnabled;
       const result = await callEndpoint('saveSettings', payload);
       const count = Array.isArray(result.changed) ? result.changed.length : 0;
       const dispatched = result.dispatchedPendingContent || 0;
@@ -121,6 +175,114 @@ export default function Settings({ viewer }) {
           ) : null}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Live Telegram Bot Control */}
+            <Card
+              title="Live Telegram Bot (Termux)"
+              subtitle="Direct long-polling — no webhooks or tgcloud CLI required"
+              actions={(
+                <Badge tone={
+                  botInfo?.running ? 'success'
+                    : botInfo?.status === 'reconnecting' ? 'warning'
+                      : botInfo?.status === 'error' ? 'danger'
+                        : 'muted'
+                }>
+                  {botInfo?.running ? 'Running'
+                    : botInfo?.status === 'reconnecting' ? 'Reconnecting'
+                      : botInfo?.status === 'error' ? 'Error'
+                        : botInfo?.configured ? 'Stopped' : 'Not configured'}
+                </Badge>
+              )}
+            >
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2.5" style={{ background: 'var(--surface-soft)', border: '1px solid var(--border)' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="text-sm font-semibold">
+                      {botInfo?.botUsername ? `@${botInfo.botUsername}` : (botInfo?.configured ? 'Bot connected' : 'No Bot Token set')}
+                    </div>
+                    <div className="text-xs text-muted mt-0.5">
+                      {botInfo?.lastUpdateAt ? `Last update ${formatDateTime(botInfo.lastUpdateAt)}` : 'Waiting for Telegram messages (/shorten, URLs)'}
+                    </div>
+                  </div>
+                  <Badge tone={botInfo?.autoPublishEnabled ? 'info' : 'muted'}>
+                    {botInfo?.autoPublishEnabled ? 'Channel auto-publish ON' : 'Reply in chat only'}
+                  </Badge>
+                </div>
+
+                {botInfo?.lastError ? (
+                  <Notice tone="warning">{botInfo.lastError}</Notice>
+                ) : null}
+                {botError ? (
+                  <Notice tone="danger">{botError}</Notice>
+                ) : null}
+                {botMessage ? (
+                  <Notice tone="success">{botMessage}</Notice>
+                ) : null}
+
+                {isOwner ? (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={botBusy}
+                        disabled={!botApi || !botInfo?.configured || Boolean(botInfo?.running)}
+                        onClick={() => runBotAction('Bot started', (api) => api.start())}
+                      >
+                        <PlayIcon size={14} /> Start
+                      </Button>
+                      <Button
+                        size="sm"
+                        loading={botBusy}
+                        disabled={!botApi || !botInfo?.running}
+                        onClick={() => runBotAction('Bot stopped', (api) => api.stop())}
+                      >
+                        <PauseIcon size={14} /> Stop
+                      </Button>
+                      <Button
+                        size="sm"
+                        loading={botBusy}
+                        disabled={!botApi || !botInfo?.configured}
+                        onClick={() => runBotAction('Bot restarted', (api) => api.restart())}
+                      >
+                        <RefreshIcon size={14} /> Restart
+                      </Button>
+                    </div>
+
+                    <form onSubmit={saveBotToken} className="space-y-2 pt-2" style={{ borderTop: '1px solid var(--border)' }}>
+                      <Field label="Update Telegram Bot Token" hint="Paste a fresh token from @BotFather. Verified live via getMe and never sent back to the browser.">
+                        <input
+                          type="password"
+                          className="input"
+                          autoComplete="off"
+                          placeholder={botInfo?.configured ? 'Paste new token to replace' : '123456789:AAH... from @BotFather'}
+                          value={botTokenInput}
+                          onChange={(e) => setBotTokenInput(e.target.value)}
+                          disabled={botBusy || !botApi}
+                        />
+                      </Field>
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="submit" variant="primary" size="sm" loading={botBusy} disabled={!botApi || !botTokenInput.trim()}>
+                          <CheckIcon size={14} /> Verify & Start Bot
+                        </Button>
+                        {botInfo?.configured ? (
+                          <Button
+                            size="sm"
+                            loading={botBusy}
+                            disabled={!botApi}
+                            onClick={() => runBotAction('Bot token removed', (api) => api.clearToken())}
+                          >
+                            Remove token
+                          </Button>
+                        ) : null}
+                      </div>
+                    </form>
+                  </>
+                ) : (
+                  <p className="text-xs text-muted">Only the owner can start, stop, or update the Telegram Bot Token.</p>
+                )}
+              </div>
+            </Card>
+
             {/* Theme */}
             <Card
               title="Appearance"
@@ -172,6 +334,23 @@ export default function Settings({ viewer }) {
                   </div>
                   <div className="flex items-start justify-between gap-3 py-2.5" style={{ borderBottom: '1px solid var(--border)' }}>
                     <div style={{ minWidth: 0 }}>
+                      <div className="text-sm font-semibold">Auto-publish to Destination Channel</div>
+                      <div className="text-xs text-muted mt-0.5">
+                        Off by default (bot replies in chat only). Turn on only if you want shortened links posted to the configured Destination Channel automatically.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="switch"
+                      role="switch"
+                      aria-checked={autoPublishEnabled ? 'true' : 'false'}
+                      aria-label="Auto-publish to Destination Channel"
+                      disabled={saving}
+                      onClick={() => setAutoPublishEnabled((v) => !v)}
+                    />
+                  </div>
+                  <div className="flex items-start justify-between gap-3 py-2.5" style={{ borderBottom: '1px solid var(--border)' }}>
+                    <div style={{ minWidth: 0 }}>
                       <div className="text-sm font-semibold">Allow insecure http:// URLs</div>
                       <div className="text-xs text-muted mt-0.5">
                         Off by default. When off, submissions must use https:// links. Turning this on reduces link safety and is not recommended.
@@ -210,6 +389,7 @@ export default function Settings({ viewer }) {
                         onClick={() => {
                           setNotifyOnFailure(serverSettings.notifyOnFailure !== false);
                           setAllowHttpUrls(serverSettings.allowHttpUrls === true);
+                          setAutoPublishEnabled(serverSettings.autoPublishEnabled === true);
                           setSaveError(null);
                         }}
                         disabled={saving}

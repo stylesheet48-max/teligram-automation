@@ -1,7 +1,8 @@
-/* Local preview bridge + One-Time Setup Wizard + Login Lock for standalone
- * browsers (AI Studio preview & Termux localhost). Inactive inside real
- * Telegram Mini App sessions where window.Telegram.WebApp.initData is present.
- * Built strictly with DOM APIs (no innerHTML).
+/* Standalone Termux browser bridge + One-Time Setup Wizard + Login Lock.
+ * Stores the Bearer session token strictly in JS memory (no sessionStorage or
+ * localStorage). Built strictly with safe DOM APIs (no innerHTML).
+ * Also exposes window.__LF_BOT_API__ so the dashboard UI can start/stop/restart
+ * the live Telegram bot and update its token without raw fetch() in React code.
  */
 (function () {
   if (typeof window === 'undefined') return;
@@ -22,27 +23,21 @@
     };
   }
 
-  var TOKEN_KEY = 'lf_preview_session';
-  var getToken = function () {
-    try { return window.sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
-  };
-  var setToken = function (t) {
-    try {
-      if (t) window.sessionStorage.setItem(TOKEN_KEY, t);
-      else window.sessionStorage.removeItem(TOKEN_KEY);
-    } catch (e) { /* ignore */ }
-  };
+  // Memory-only session token (never persisted to sessionStorage/localStorage).
+  var sessionToken = '';
+  var getToken = function () { return sessionToken; };
+  var setToken = function (t) { sessionToken = typeof t === 'string' ? t : ''; };
 
   var authPromise = null;
   var overlayEl = null;
 
   var OVERLAY_STYLE = 'position:fixed;inset:0;z-index:99999;overflow-y:auto;display:flex;align-items:flex-start;justify-content:center;padding:24px 16px;background:var(--bg,#eef4ff);background-image:radial-gradient(46rem 34rem at 8% -6%,rgba(37,99,235,0.22),transparent 65%),radial-gradient(40rem 30rem at 96% 4%,rgba(14,165,233,0.18),transparent 62%),radial-gradient(42rem 34rem at 55% 108%,rgba(124,58,237,0.14),transparent 66%);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:var(--text,#0f172a);';
-  var CARD_STYLE = 'width:100%;margin:auto;background:var(--surface-strong,rgba(255,255,255,0.92));border:1px solid var(--border,rgba(148,163,184,0.35));border-radius:20px;box-shadow:0 16px 40px rgba(30,64,175,0.12);padding:26px 22px;color:var(--text,#0f172a);box-sizing:border-box;';
+  var CARD_STYLE = 'width:100%;margin:auto;background:var(--surface-strong,rgba(255,255,255,0.94));border:1px solid var(--border,rgba(148,163,184,0.35));border-radius:20px;box-shadow:0 16px 40px rgba(30,64,175,0.12);padding:26px 22px;color:var(--text,#0f172a);box-sizing:border-box;';
   var BADGE_STYLE = 'width:50px;height:50px;margin:0 auto 12px;border-radius:15px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;color:#fff;background:linear-gradient(135deg,#2563eb,#0ea5e9);box-shadow:0 8px 20px rgba(37,99,235,0.28);';
   var LABEL_STYLE = 'display:block;font-size:12.5px;font-weight:700;margin:0 0 5px;color:var(--text,#0f172a);';
   var INPUT_STYLE = 'width:100%;box-sizing:border-box;padding:10px 12px;border-radius:11px;border:1px solid var(--border-strong,rgba(100,116,139,0.38));background:var(--input-bg,#fff);color:var(--text,#0f172a);font-size:14.5px;outline:none;';
-  var HINT_STYLE = 'font-size:11.5px;color:var(--muted,#55657d);margin-top:4px;';
-  var SECTION_STYLE = 'border:1px solid var(--border,rgba(148,163,184,0.3));background:var(--surface-soft,rgba(255,255,255,0.55));border-radius:14px;padding:14px;margin-top:14px;';
+  var HINT_STYLE = 'font-size:11.5px;color:var(--muted,#55657d);margin-top:4px;line-height:1.4;';
+  var SECTION_STYLE = 'border:1px solid var(--border,rgba(148,163,184,0.3));background:var(--surface-soft,rgba(255,255,255,0.58));border-radius:14px;padding:14px;margin-top:14px;';
   var SECTION_TITLE_STYLE = 'font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:var(--primary,#2563eb);margin:0 0 10px;';
   var BTN_STYLE = 'margin-top:16px;width:100%;padding:12px 16px;border:none;border-radius:12px;background:linear-gradient(135deg,#2563eb,#0ea5e9);color:#fff;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 6px 16px rgba(37,99,235,0.24);';
   var ERROR_STYLE = 'margin-top:12px;font-size:13px;color:var(--danger,#b91c1c);background:var(--danger-bg,rgba(220,38,38,0.1));border-radius:10px;padding:8px 10px;display:none;';
@@ -80,10 +75,11 @@
   }
 
   function makeCheckbox(labelText, checked) {
-    var wrap = el('label', 'display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text,#0f172a);margin-top:4px;cursor:pointer;');
+    var wrap = el('label', 'display:flex;align-items:flex-start;gap:8px;font-size:12.8px;color:var(--text,#0f172a);margin-top:6px;cursor:pointer;line-height:1.35;');
     var cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = Boolean(checked);
+    cb.style.marginTop = '2px';
     wrap.appendChild(cb);
     wrap.appendChild(el('span', '', labelText));
     return { wrap: wrap, input: cb };
@@ -124,7 +120,7 @@
       var header = el('div', 'text-align:center;margin-bottom:6px;');
       header.appendChild(el('div', BADGE_STYLE, 'LF'));
       header.appendChild(el('h1', 'margin:0;font-size:21px;font-weight:800;letter-spacing:-0.02em;', 'LinkFlow Setup Wizard'));
-      header.appendChild(el('p', 'margin:6px 0 0;font-size:13px;color:var(--muted,#55657d);', 'One-time local setup. Set your password, Telegram IDs and optional provider API keys.'));
+      header.appendChild(el('p', 'margin:6px 0 0;font-size:13px;color:var(--muted,#55657d);', 'One-time Termux setup. Configure your password, live Bot Token, and optional providers.'));
       form.appendChild(header);
 
       // Section 1: Admin Access
@@ -133,10 +129,10 @@
       var fOwner = makeField('Owner Telegram ID *', {
         type: 'text',
         inputMode: 'numeric',
-        placeholder: 'e.g. 8906878268',
+        placeholder: 'e.g. 123456789',
         value: defaults.ownerTelegramId || '',
         required: true,
-        hint: 'Get it from @userinfobot on Telegram.',
+        hint: 'Get your numeric Telegram ID from @userinfobot.',
       });
       var fPass = makeField('Create Login Password *', {
         type: 'password',
@@ -156,25 +152,18 @@
       sec1.appendChild(fConfirm.wrap);
       form.appendChild(sec1);
 
-      // Section 2: Telegram Chats
-      var sec2 = el('div', SECTION_STYLE);
-      sec2.appendChild(el('div', SECTION_TITLE_STYLE, '2. Telegram Groups (Optional)'));
-      var fSource = makeField('Source Group ID', {
-        type: 'text',
-        placeholder: 'e.g. -5272756412 or -100...',
-        value: defaults.sourceGroupId || '',
-        hint: 'Private group where you send posts for the bot.',
+      // Section 2: Live Telegram Bot (Termux long-polling)
+      var secBot = el('div', SECTION_STYLE);
+      secBot.appendChild(el('div', SECTION_TITLE_STYLE, '2. Live Telegram Bot (Runs in Termux)'));
+      var fBotToken = makeField('Telegram Bot Token', {
+        type: 'password',
+        placeholder: defaults.hasBotToken ? 'Already saved (leave blank to keep)' : 'e.g. 123456789:AAH... from @BotFather',
+        autocomplete: 'off',
+        hint: 'Verified live via Telegram getMe. Starts polling immediately with no webhooks or CLI needed. If a token was ever shared in chat, revoke it via @BotFather (/revoke) first.',
       });
-      var fDest = makeField('Destination Channel / Group ID', {
-        type: 'text',
-        placeholder: 'e.g. -1006030748485',
-        value: defaults.destinationGroupId || '',
-        hint: 'Channel/group where final posts are published.',
-      });
-      fDest.wrap.style.marginBottom = '0';
-      sec2.appendChild(fSource.wrap);
-      sec2.appendChild(fDest.wrap);
-      form.appendChild(sec2);
+      fBotToken.wrap.style.marginBottom = '0';
+      secBot.appendChild(fBotToken.wrap);
+      form.appendChild(secBot);
 
       // Section 3: Short-Link Providers
       var sec3 = el('div', SECTION_STYLE);
@@ -201,18 +190,18 @@
 
       var fShrink = makeField('ShrinkMe API Token', {
         type: 'password',
-        placeholder: defaults.hasShrinkmeToken ? 'Already configured (leave blank to keep)' : 'Optional — paste API token',
+        placeholder: defaults.hasShrinkmeToken ? 'Already saved (leave blank to keep)' : 'Optional — paste API token',
         autocomplete: 'off',
       });
-      var cbShrink = makeCheckbox('Enable ShrinkMe (only if token is set)', Boolean(defaults.shrinkmeEnabled));
+      var cbShrink = makeCheckbox('Verify & enable ShrinkMe right now', Boolean(defaults.shrinkmeEnabled));
       fShrink.wrap.appendChild(cbShrink.wrap);
 
       var fGp = makeField('GPLinks API Token', {
         type: 'password',
-        placeholder: defaults.hasGplinksToken ? 'Already configured (leave blank to keep)' : 'Optional — paste API token',
+        placeholder: defaults.hasGplinksToken ? 'Already saved (leave blank to keep)' : 'Optional — paste API token',
         autocomplete: 'off',
       });
-      var cbGp = makeCheckbox('Enable GPLinks (only if token is set)', Boolean(defaults.gplinksEnabled));
+      var cbGp = makeCheckbox('Verify & enable GPLinks right now', Boolean(defaults.gplinksEnabled));
       fGp.wrap.appendChild(cbGp.wrap);
       fGp.wrap.style.marginBottom = '0';
 
@@ -222,14 +211,36 @@
       sec3.appendChild(fGp.wrap);
       form.appendChild(sec3);
 
-      var note = el('p', 'margin:12px 0 0;font-size:11.5px;color:var(--muted,#55657d);text-align:center;', 'Password is stored as a salted scrypt hash in .auth.json. Values are saved locally in .env (gitignored).');
+      // Section 4: Optional Chat Routing (channel publishing OFF by default)
+      var sec4 = el('div', SECTION_STYLE);
+      sec4.appendChild(el('div', SECTION_TITLE_STYLE, '4. Optional Group & Channel Routing'));
+      var fSource = makeField('Source Group ID (optional)', {
+        type: 'text',
+        placeholder: 'e.g. -1001234567890',
+        value: defaults.sourceGroupId || '',
+        hint: 'Leave empty to message the bot directly in private DM.',
+      });
+      var fDest = makeField('Destination Channel ID (optional)', {
+        type: 'text',
+        placeholder: 'e.g. -1009876543210',
+        value: defaults.destinationGroupId || '',
+        hint: 'Only used if you enable Auto-Publish below.',
+      });
+      var cbAutoPub = makeCheckbox('Auto-publish shortened links to Destination Channel (OFF by default — reply in chat only)', Boolean(defaults.autoPublishEnabled));
+      fDest.wrap.appendChild(cbAutoPub.wrap);
+      fDest.wrap.style.marginBottom = '0';
+      sec4.appendChild(fSource.wrap);
+      sec4.appendChild(fDest.wrap);
+      form.appendChild(sec4);
+
+      var note = el('p', 'margin:12px 0 0;font-size:11.5px;color:var(--muted,#55657d);text-align:center;line-height:1.4;', 'Saved locally in data/linkflow.sqlite (gitignored). Password is stored as a salted scrypt hash. This wizard locks permanently after setup.');
       form.appendChild(note);
 
       var errorBox = el('div', ERROR_STYLE);
       errorBox.setAttribute('role', 'alert');
       form.appendChild(errorBox);
 
-      var btn = el('button', BTN_STYLE, 'Complete Setup & Launch');
+      var btn = el('button', BTN_STYLE, 'Complete Setup & Start Bot');
       btn.type = 'submit';
       form.appendChild(btn);
 
@@ -245,8 +256,10 @@
           ownerTelegramId: fOwner.input.value.trim(),
           password: fPass.input.value,
           confirmPassword: fConfirm.input.value,
+          botToken: fBotToken.input.value.trim(),
           sourceGroupId: fSource.input.value.trim(),
           destinationGroupId: fDest.input.value.trim(),
+          autoPublishEnabled: cbAutoPub.input.checked,
           providerSelectionMode: fMode.input.value,
           defaultProvider: fDefault.input.value,
           shrinkmeApiToken: fShrink.input.value.trim(),
@@ -259,7 +272,7 @@
           return;
         }
         btn.disabled = true;
-        btn.textContent = 'Saving setup…';
+        btn.textContent = payload.botToken ? 'Verifying bot & saving…' : 'Saving setup…';
 
         fetch('/api/setup/complete', {
           method: 'POST',
@@ -280,7 +293,7 @@
           })
           .finally(function () {
             btn.disabled = false;
-            btn.textContent = 'Complete Setup & Launch';
+            btn.textContent = 'Complete Setup & Start Bot';
           });
       });
 
@@ -384,6 +397,54 @@
       });
   }
 
+  function authedJson(url, method, body) {
+    return ensureAuth(false).then(function (token) {
+      var headers = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+      return fetch(url, {
+        method: method || 'GET',
+        headers: headers,
+        body: method === 'GET' ? undefined : JSON.stringify(body || {}),
+        cache: 'no-store',
+      }).then(function (res) {
+        return res.json().catch(function () { return { ok: false, error: 'Invalid server response.' }; }).then(function (json) {
+          if (res.status === 401) {
+            return ensureAuth(true, 'Please enter your password to continue.').then(function (nextToken) {
+              var retryHeaders = { 'Content-Type': 'application/json' };
+              if (nextToken) retryHeaders['Authorization'] = 'Bearer ' + nextToken;
+              return fetch(url, {
+                method: method || 'GET',
+                headers: retryHeaders,
+                body: method === 'GET' ? undefined : JSON.stringify(body || {}),
+                cache: 'no-store',
+              }).then(function (r2) { return r2.json(); });
+            });
+          }
+          return json;
+        });
+      });
+    });
+  }
+
+  // Protected Bot Control helper exposed to Settings.jsx / Overview.jsx.
+  window.__LF_BOT_API__ = {
+    status: function () { return authedJson('/api/bot/status', 'GET'); },
+    start: function () { return authedJson('/api/bot/start', 'POST', {}); },
+    stop: function () { return authedJson('/api/bot/stop', 'POST', {}); },
+    restart: function () { return authedJson('/api/bot/restart', 'POST', {}); },
+    setToken: function (botToken) { return authedJson('/api/bot/token', 'POST', { botToken: botToken }); },
+    clearToken: function () { return authedJson('/api/bot/token', 'POST', { action: 'clear' }); },
+    setAutoPublish: function (enabled) { return authedJson('/api/bot/auto-publish', 'POST', { enabled: Boolean(enabled) }); },
+    logout: function () {
+      var token = getToken();
+      setToken('');
+      return fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: token ? { 'Authorization': 'Bearer ' + token } : {},
+      }).then(function () { window.location.reload(); });
+    },
+  };
+
   var previewCall = function (name, input, cb) {
     var done = typeof cb === 'function' ? cb : function () {};
 
@@ -429,7 +490,7 @@
         .catch(function (err) {
           done({
             type: 'INTERNAL',
-            message: (err && err.message) || 'Network error while reaching the preview backend.',
+            message: (err && err.message) || 'Network error while reaching the local server.',
             parameters: { code: 'INTERNAL_ERROR' },
           });
         });

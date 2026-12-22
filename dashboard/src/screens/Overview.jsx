@@ -83,7 +83,7 @@ export default function Overview() {
   }
   if (!data) return <ErrorState error={error} onRetry={reload} />;
 
-  const { counts, processingSummary, recentContent, recentActivity, providers, earnings, generatedAt } = data;
+  const { counts, processingSummary, recentContent, recentActivity, providers, earnings, generatedAt, bot } = data;
   const readyProviders = providers?.readyCount ?? 0;
   const totalProviders = providers?.total ?? 0;
   const totalForBars = Math.max(1, counts.totalContent || 0);
@@ -103,6 +103,23 @@ export default function Overview() {
           <RefreshIcon size={15} /> Refresh
         </Button>
       </div>
+
+      {bot ? (
+        <div className="glass px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5" style={{ minWidth: 0 }}>
+            <Badge tone={bot.running ? 'success' : (bot.status === 'error' ? 'danger' : (bot.status === 'reconnecting' ? 'warning' : 'muted'))}>
+              {bot.running ? 'Bot Live' : (bot.configured ? titleCase(bot.status) : 'Bot Setup Needed')}
+            </Badge>
+            <span className="text-sm font-semibold">
+              {bot.botUsername ? `@${bot.botUsername}` : (bot.configured ? 'Telegram Bot' : 'Add your Bot Token in Settings')}
+            </span>
+            <Badge tone={bot.autoPublishEnabled ? 'info' : 'muted'}>
+              {bot.autoPublishEnabled ? 'Auto-publish ON' : 'Reply in chat only'}
+            </Badge>
+          </div>
+          <a href="#/settings" className="btn btn-ghost btn-sm">Bot Controls</a>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
         <Kpi label="Total content" value={counts.totalContent} icon={<FileTextIcon size={16} />} />
